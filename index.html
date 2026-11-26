@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>モグラたたき 反応速度ゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+.hole { transition: transform 0.1s; }
+.mole-visible { transform: translateY(0); }
+.mole-hidden  { transform: translateY(100%); }
+@keyframes hit { 0%{transform:scale(1)} 50%{transform:scale(1.3)} 100%{transform:scale(0)} }
+.hit-anim { animation: hit 0.2s ease forwards; }
+</style>
+</head>
+<body class="bg-green-950 text-gray-100 min-h-screen p-4">
+<div class="max-w-md mx-auto">
+  <h1 class="text-2xl font-bold text-green-300 mb-3 text-center">🦔 モグラたたき！</h1>
+
+  <div class="bg-gray-800 rounded-xl p-4 mb-4">
+    <div class="grid grid-cols-3 gap-3 text-center mb-3">
+      <div class="bg-gray-900 rounded-lg p-2">
+        <div id="scoreDisplay" class="text-2xl font-black text-yellow-300">0</div>
+        <div class="text-xs text-gray-400">スコア</div>
+      </div>
+      <div class="bg-gray-900 rounded-lg p-2">
+        <div id="timerDisplay" class="text-2xl font-black text-red-300">30</div>
+        <div class="text-xs text-gray-400">残り時間</div>
+      </div>
+      <div class="bg-gray-900 rounded-lg p-2">
+        <div id="reactionDisplay" class="text-2xl font-black text-blue-300">-</div>
+        <div class="text-xs text-gray-400">反応時間(ms)</div>
+      </div>
+    </div>
+
+    <div class="flex gap-2 justify-center mb-3">
+      <select id="difficulty"
+        class="bg-gray-700 border border-gray-600 rounded px-2 py-1 text-sm text-white"
+        aria-label="難易度選択">
+        <option value="easy">イージー</option>
+        <option value="normal" selected>ノーマル</option>
+        <option value="hard">ハード</option>
+      </select>
+      <button id="startBtn" onclick="startGame()"
+        class="bg-green-500 hover:bg-green-400 text-black font-black px-6 py-1.5 rounded-lg"
+        aria-label="ゲーム開始">▶ スタート</button>
+    </div>
+
+    <div class="bg-green-900 rounded-xl p-4">
+      <div id="grid" class="grid grid-cols-3 gap-3">
+      </div>
+    </div>
+  </div>
+
+  <div id="resultPanel" class="hidden bg-gray-800 rounded-xl p-5 mb-4 border border-yellow-600">
+    <h2 class="text-lg font-bold text-yellow-300 mb-3 text-center">🎉 ゲーム終了！</h2>
+    <div class="grid grid-cols-2 gap-3 text-center mb-3">
+      <div class="bg-gray-900 rounded-lg p-3">
+        <div id="finalScore" class="text-3xl font-black text-yellow-300"></div>
+        <div class="text-xs text-gray-400">スコア</div>
+      </div>
+      <div class="bg-gray-900 rounded-lg p-3">
+        <div id="hitRate" class="text-3xl font-black text-green-300"></div>
+        <div class="text-xs text-gray-400">ヒット率</div>
+      </div>
+      <div class="bg-gray-900 rounded-lg p-3">
+        <div id="avgReaction" class="text-3xl font-black text-blue-300"></div>
+        <div class="text-xs text-gray-400">平均反応時間</div>
+      </div>
+      <div class="bg-gray-900 rounded-lg p-3">
+        <div id="bestScore" class="text-3xl font-black text-purple-300"></div>
+        <div class="text-xs text-gray-400">ベストスコア</div>
+      </div>
+    </div>
+    <button onclick="startGame()"
+      class="w-full bg-green-500 hover:bg-green-400 text-black font-black py-2 rounded-lg"
+      aria-label="もう一度プレイ">🔄 もう一度！</button>
+  </div>
+
+  <div id="highScorePanel" class="bg-gray-800 rounded-xl p-3">
+    <div class="flex justify-between items-center">
+      <span class="text-sm text-gray-400">🏆 ベストスコア</span>
+      <span id="topScore" class="font-bold text-purple-300">-</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const DIFFICULTY = {
+  easy:   { showTime: 1200, hideTime: 1500, minDelay: 800,  maxDelay: 1500 },
+  normal: { showTime: 900,  hideTime: 1000, minDelay: 500,  maxDelay: 1200 },
+  hard:   { showTime: 600,  hideTime: 700,  minDelay: 300,  maxDelay: 800  },
+};
+
+let score = 0, timeLeft = 30, running = false;
+let activeMole = -1, moleTimer = null, gameTimer = null;
+let totalMoles = 0, hits = 0, reactionTimes = [], moleAppearTime = 0;
+let diffSettings;
+
+function createGrid() {
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  for (let i = 0; i < 9; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'relative overflow-hidden rounded-full bg-green-800 border-2 border-green-700 aspect-square flex items-center justify-center';
+    cell.style.cursor = 'pointer';
+    const mole = document.createElement('div');
+    mole.className = 'mole-hidden text-4xl select-none';
+    mole.textContent = '🦔';
+    mole.id = 'mole_' + i;
+    cell.appendChild(mole);
+    cell.setAttribute('aria-label', 'モグラ穴 ' + (i+1));
+    cell.addEventListener('click', () => whack(i));
+    cell.addEventListener('touchstart', (e) => { e.preventDefault(); whack(i); }, {passive:false});
+    grid.appendChild(cell);
+  }
+}
+
+function showMole(idx) {
+  const el = document.getElementById('mole_' + idx);
+  if (el) {
+    el.classList.remove('mole-hidden', 'hit-anim');
+    el.classList.add('mole-visible');
+    el.textContent = '🦔';
+  }
+}
+
+function hideMole(idx) {
+  const el = document.getElementById('mole_' + idx);
+  if (el) {
+    el.classList.remove('mole-visible');
+    el.classList.add('mole-hidden');
+  }
+}
+
+function scheduleMole() {
+  if (!running) return;
+  const delay = diffSettings.minDelay + Math.random() * (diffSettings.maxDelay - diffSettings.minDelay);
+  moleTimer = setTimeout(() => {
+    if (!running) return;
+    if (activeMole >= 0) hideMole(activeMole);
+    activeMole = Math.floor(Math.random() * 9);
+    totalMoles++;
+    moleAppearTime = performance.now();
+    showMole(activeMole);
+    moleTimer = setTimeout(() => {
+      hideMole(activeMole);
+      activeMole = -1;
+      scheduleMole();
+    }, diffSettings.showTime);
+  }, delay);
+}
+
+function whack(idx) {
+  if (!running || idx !== activeMole) return;
+  const reaction = Math.round(performance.now() - moleAppearTime);
+  hits++;
+  score++;
+  reactionTimes.push(reaction);
+  document.getElementById('scoreDisplay').textContent = score;
+  document.getElementById('reactionDisplay').textContent = reaction;
+
+  const el = document.getElementById('mole_' + idx);
+  if (el) {
+    el.textContent = '💥';
+    el.classList.add('hit-anim');
+  }
+  clearTimeout(moleTimer);
+  activeMole = -1;
+  setTimeout(() => scheduleMole(), 100);
+}
+
+function startGame() {
+  if (running) endGame();
+  score = 0; timeLeft = 30; hits = 0; totalMoles = 0; reactionTimes = [];
+  activeMole = -1;
+  const diff = document.getElementById('difficulty').value;
+  diffSettings = DIFFICULTY[diff];
+
+  document.getElementById('scoreDisplay').textContent = '0';
+  document.getElementById('timerDisplay').textContent = '30';
+  document.getElementById('reactionDisplay').textContent = '-';
+  document.getElementById('resultPanel').classList.add('hidden');
+
+  createGrid();
+  running = true;
+  scheduleMole();
+
+  gameTimer = setInterval(() => {
+    timeLeft--;
+    document.getElementById('timerDisplay').textContent = timeLeft;
+    if (timeLeft <= 0) endGame();
+  }, 1000);
+}
+
+function endGame() {
+  running = false;
+  clearTimeout(moleTimer);
+  clearInterval(gameTimer);
+  if (activeMole >= 0) hideMole(activeMole);
+  activeMole = -1;
+
+  const avgR = reactionTimes.length > 0
+    ? Math.round(reactionTimes.reduce((a,b)=>a+b,0) / reactionTimes.length) + 'ms'
+    : '-';
+  const hitRatePct = totalMoles > 0 ? Math.round(hits/totalMoles*100) + '%' : '0%';
+
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('hitRate').textContent = hitRatePct;
+  document.getElementById('avgReaction').textContent = avgR;
+
+  let best = 0;
+  try { best = parseInt(localStorage.getItem('moleBest') || '0'); } catch(e) {}
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('moleBest', best); } catch(e) {}
+  }
+  document.getElementById('bestScore').textContent = best;
+  document.getElementById('topScore').textContent = best + ' pts';
+  document.getElementById('resultPanel').classList.remove('hidden');
+}
+
+// Init
+createGrid();
+try { document.getElementById('topScore').textContent = (localStorage.getItem('moleBest') || '-') + ' pts'; } catch(e) {}
+</script>
+</body>
+</html>
